@@ -61,15 +61,17 @@ gzstreambuf* gzstreambuf::open( const char* name, int open_mode) {
     file = gzopen( name, fmode);
     if (file == nullptr)
         return nullptr;
+    gzbuffer(file, 256 * 1024);
     opened = 1;
     return this;
 }
 
 gzstreambuf * gzstreambuf::close() {
     if ( is_open()) {
-        sync();
+        const int syncResult = sync();
         opened = 0;
-        if ( gzclose( file) == Z_OK)
+        const int closeResult = gzclose( file);
+        if ( syncResult == 0 && closeResult == Z_OK)
             return this;
     }
     return nullptr;
@@ -83,18 +85,18 @@ int gzstreambuf::underflow() { // used for input buffer only
         return EOF;
     // Josuttis' implementation of inbuf
     int n_putback = gptr() - eback();
-    if ( n_putback > 4)
-        n_putback = 4;
-    memcpy( buffer + (4 - n_putback), gptr() - n_putback, n_putback);
+    if ( n_putback > putbackSize)
+        n_putback = putbackSize;
+    memcpy( buffer.get() + (putbackSize - n_putback), gptr() - n_putback, n_putback);
 
-    int num = gzread( file, buffer+4, bufferSize-4);
+    int num = gzread( file, buffer.get() + putbackSize, bufferSize - putbackSize);
     if (num <= 0) // ERROR or EOF
         return EOF;
 
     // reset buffer pointers
-    setg( buffer + (4 - n_putback),   // beginning of putback area
-          buffer + 4,                 // read position
-          buffer + 4 + num);          // end of buffer
+    setg( buffer.get() + (putbackSize - n_putback),   // beginning of putback area
+          buffer.get() + putbackSize,                 // read position
+          buffer.get() + putbackSize + num);          // end of buffer
 
     // return next character
     return * reinterpret_cast<unsigned char *>( gptr());    
@@ -104,10 +106,8 @@ int gzstreambuf::flush_buffer() {
     // Separate the writing of the buffer from overflow() and
     // sync() operation.
     int w = pptr() - pbase();
-    if ( gzwrite( file, pbase(), w) != w)
+    if ( w > 0 && gzwrite( file, pbase(), w) != w)
         return EOF;
-    else
-      gzflush(file, Z_SYNC_FLUSH);
     pbump( -w);
     return w;
 }
@@ -128,10 +128,14 @@ int gzstreambuf::sync() {
     // Changed to use flush_buffer() instead of overflow( EOF)
     // which caused improper behavior with std::endl and flush(),
     // bug reported by Vincent Ricard.
+    if ( ! ( mode & std::ios::out) || ! opened)
+        return 0;
     if ( pptr() && pptr() > pbase()) {
         if ( flush_buffer() == EOF)
             return -1;
     }
+    if (gzflush(file, Z_SYNC_FLUSH) != Z_OK)
+        return -1;
     return 0;
 }
 

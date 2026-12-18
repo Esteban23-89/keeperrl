@@ -31,6 +31,7 @@
 // standard C++ with new header file names and std:: namespace
 #include <iostream>
 #include <fstream>
+#include <memory>
 #include <zlib.h>
 
 #ifdef GZSTREAM_NAMESPACE
@@ -43,21 +44,21 @@ namespace GZSTREAM_NAMESPACE {
 
 class gzstreambuf : public std::streambuf {
 private:
-    static const int bufferSize = 47+256;    // size of data buff
-    // totals 512 bytes under g++ for igzstream at the end.
+    static const int putbackSize = 4;
+    static const int bufferSize = putbackSize + 65536; // 64 KiB data + putback
 
     gzFile           file;               // file handle for compressed file
-    char             buffer[bufferSize]; // data buffer
+    std::unique_ptr<char[]> buffer;      // data buffer (heap-allocated)
     char             opened;             // open/close state of stream
     int              mode;               // I/O mode
 
     int flush_buffer();
 public:
-    gzstreambuf() : opened(0) {
-        setp( buffer, buffer + (bufferSize-1));
-        setg( buffer + 4,     // beginning of putback area
-              buffer + 4,     // read position
-              buffer + 4);    // end position      
+    gzstreambuf() : file(nullptr), buffer(new char[bufferSize]), opened(0), mode(0) {
+        setp( buffer.get(), buffer.get() + (bufferSize-1));
+        setg( buffer.get() + putbackSize,     // beginning of putback area
+              buffer.get() + putbackSize,     // read position
+              buffer.get() + putbackSize);    // end position
         // ASSERT: both input & output capabilities will not be used together
     }
     int is_open() { return opened; }
