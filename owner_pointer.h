@@ -282,6 +282,26 @@ inline void CEREAL_LOAD_FUNCTION_NAME(Archive& ar1, T*& m) {
   m = wptr.get();
 }
 
+// Fast path for binary archives and non-polymorphic types without load_and_construct.
+// Reads exactly what WeakPointer<T> -> weak_ptr<T> -> PtrWrapper<shared_ptr<T>> reads: the class version of
+// WeakPointer<T> (first time only), the id and, for a new id, the object. Avoids temporary shared_ptr/weak_ptr copies.
+template <typename T>
+inline typename std::enable_if<!std::is_polymorphic<T>::value &&
+    !traits::has_load_and_construct<T, cereal::BinaryInputArchive>::value, void>::type
+CEREAL_LOAD_FUNCTION_NAME(cereal::BinaryInputArchive& ar1, T*& m) {
+  ar1.template loadClassVersionPublic<WeakPointer<T>>();
+  std::uint32_t id;
+  ar1(id);
+  if (id & detail::msb_32bit) {
+    std::shared_ptr<T> ptr;
+    ptr.reset(detail::Construct<T, cereal::BinaryInputArchive>::load_andor_construct());
+    ar1.registerSharedPointer(id, ptr);
+    ar1(*ptr);
+    m = ptr.get();
+  } else
+    m = static_cast<T*>(ar1.getSharedPointerRaw(id));
+}
+
 
 template <typename Archive, typename T>
 inline void CEREAL_SAVE_FUNCTION_NAME(Archive& ar1, T* m) {

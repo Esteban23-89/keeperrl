@@ -30,6 +30,7 @@
 #define CEREAL_ARCHIVES_BINARY_HPP_
 
 #include "cereal/cereal.hpp"
+#include <cstring>
 #include <sstream>
 
 namespace cereal
@@ -99,6 +100,17 @@ namespace cereal
       //! Reads size bytes of data from the input stream
       void loadBinary( void * const data, std::size_t size )
       {
+        // Fast path: copy directly when the streambuf get area already holds the requested bytes
+        // (same result as sgetn; otherwise fall back to sgetn as before).
+        {
+          std::streambuf* const buf = itsStream.rdbuf();
+          char* const g = (buf->*FastGet::gptrPtr())();
+          if (static_cast<std::size_t>((buf->*FastGet::egptrPtr())() - g) >= size) {
+            std::memcpy(data, g, size);
+            (buf->*FastGet::gbumpPtr())(static_cast<int>(size));
+            return;
+          }
+        }
         auto const readSize = static_cast<std::size_t>( itsStream.rdbuf()->sgetn( reinterpret_cast<char*>( data ), size ) );
 
         if(readSize != size)
@@ -106,6 +118,14 @@ namespace cereal
       }
 
     private:
+      // Standard-conforming access to protected std::streambuf members through member pointers.
+      struct FastGet : std::streambuf {
+        using GetPtr = char* (std::streambuf::*)() const;
+        using BumpPtr = void (std::streambuf::*)(int);
+        static GetPtr gptrPtr() { return &FastGet::gptr; }
+        static GetPtr egptrPtr() { return &FastGet::egptr; }
+        static BumpPtr gbumpPtr() { return &FastGet::gbump; }
+      };
       std::istream & itsStream;
   };
 

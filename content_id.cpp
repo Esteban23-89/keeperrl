@@ -55,15 +55,22 @@ bool ContentId<T>::existsId(const char* text) {
   return ids.count(text);
 }
 
+// Look up by std::string without rebuilding the key from const char* (same id numbering).
 template <typename T>
-int ContentId<T>::getId(const char* text) {
+static int getIdFromString(const string& text, vector<string>& (*allIds)()) {
   auto& ids = getIdMap<T>();
   static int generatedId = 0;
-  if (auto ret = getReferenceMaybe(ids, text))
-    return *ret;
+  auto it = ids.find(text);
+  if (it != ids.end())
+    return it->second;
   ids[text] = generatedId;
-  getAllIds().push_back(text);
+  allIds().push_back(text);
   return generatedId++;
+}
+
+template <typename T>
+int ContentId<T>::getId(const char* text) {
+  return getIdFromString<T>(string(text), &ContentId<T>::getAllIds);
 }
 
 template <typename T>
@@ -123,7 +130,7 @@ void ContentId<T>::serialize(Archive& ar1, const unsigned int) {
   if (Archive::is_loading::value) {
     string s;
     ar1(s);
-    id = getId(s.data());
+    id = getIdFromString<T>(s, &ContentId<T>::getAllIds);
   } else {
     string s = data();
     ar1(s);

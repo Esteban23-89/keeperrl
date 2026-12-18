@@ -670,6 +670,25 @@ namespace cereal
           @param id The unique id that was serialized for the pointer
           @return A shared pointer to the data
           @throw Exception if the id does not exist */
+      //! Same as getSharedPointer, but returns the raw pointer without copying the shared_ptr (no atomic refcounts).
+      inline void * getSharedPointerRaw(std::uint32_t const id)
+      {
+        if(id == 0) return nullptr;
+
+        auto iter = itsSharedPointerMap.find( id );
+        if(iter == itsSharedPointerMap.end())
+          throw Exception("Error while trying to deserialize a smart pointer. Could not find id " + std::to_string(id));
+
+        return iter->second.get();
+      }
+
+      //! Public access to the class version (same read as processImpl does for a versioned type).
+      template <class T> inline
+      std::uint32_t loadClassVersionPublic()
+      {
+        return loadClassVersion<T>();
+      }
+
       inline std::shared_ptr<void> getSharedPointer(std::uint32_t const id)
       {
         if(id == 0) return std::shared_ptr<void>(nullptr);
@@ -881,16 +900,24 @@ namespace cereal
       std::uint32_t loadClassVersion()
       {
         static const auto hash = std::type_index(typeid(T)).hash_code();
+        // Direct-mapped cache in front of the map; it only holds versions already registered (immutable per archive).
+        auto& cached = itsVersionCache[hash & (versionCacheSize - 1)];
+        if( cached.used && cached.hash == hash )
+          return cached.version;
         auto lookupResult = itsVersionedTypes.find( hash );
 
         if( lookupResult != itsVersionedTypes.end() ) // already exists
+        {
+          cached = VersionCacheEntry{hash, lookupResult->second, true};
           return lookupResult->second;
+        }
         else // need to load
         {
           std::uint32_t version;
 
           process( make_nvp<ArchiveType>("cereal_class_version", version) );
           itsVersionedTypes.emplace_hint( lookupResult, hash, version );
+          cached = VersionCacheEntry{hash, version, true};
 
           return version;
         }
@@ -977,6 +1004,9 @@ namespace cereal
       std::unordered_map<std::uint32_t, std::string> itsPolymorphicTypeMap;
 
       //! Maps from type hash codes to version numbers
+      struct VersionCacheEntry { std::size_t hash; std::uint32_t version; bool used; };
+      static constexpr std::size_t versionCacheSize = 256;
+      VersionCacheEntry itsVersionCache[versionCacheSize] = {};
       std::unordered_map<std::size_t, std::uint32_t> itsVersionedTypes;
   }; // class InputArchive
 } // namespace cereal

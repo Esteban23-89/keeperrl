@@ -555,9 +555,13 @@ Square* Level::modSafeSquare(Vec2 pos) {
 }
 
 vector<Position> Level::getAllPositions() const {
+  // Call getThis() once instead of once per square; every coordinate in getBounds() is valid.
+  auto level = getThis().removeConst().get();
+  auto& bounds = getBounds();
   vector<Position> ret;
-  for (Vec2 v : getBounds())
-    ret.emplace_back(v, getThis().removeConst().get());
+  ret.reserve(bounds.width() * bounds.height());
+  for (Vec2 v : bounds)
+    ret.emplace_back(v, level, Position::IsValid{});
   return ret;
 }
 
